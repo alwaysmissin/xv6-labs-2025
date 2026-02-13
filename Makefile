@@ -197,6 +197,8 @@ UPROGS=\
 	$U/_dorphan\
 	$U/_sleep\
 	$U/_find\
+	$U/_sixfive\
+
 
 
 

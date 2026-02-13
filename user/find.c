@@ -3,6 +3,7 @@
 #include "kernel/fcntl.h"
 #include "kernel/stat.h"
 #include "user/user.h"
+#include "kernel/param.h"
 
 char *simple_name(const char *path)
 {
@@ -14,7 +15,7 @@ char *simple_name(const char *path)
   return p;
 }
 
-void find(const char *path, const char *name)
+void find(const char *path, const char *name, int do_execute, int exe_argc, char *execute[MAXARG])
 {
   int fd = open(path, O_RDONLY);
   if (fd < 0)
@@ -32,7 +33,26 @@ void find(const char *path, const char *name)
       {
         if (strcmp(simple_name(path), name) == 0)
         {
-          printf("%s\n", path);
+          if (do_execute)
+          {
+            int pid = fork();
+            if (pid == 0)
+            {
+              execute[exe_argc] = (char*)path;
+              execute[exe_argc + 1] = 0;
+              exec(execute[0], execute);
+              fprintf(2, "find: exec %s failed\n", execute[0]);
+              exit(1);
+            }
+            else
+            {
+              wait(0);
+            }
+          }
+          else
+          {
+            printf("%s\n", path);
+          }
         }
         break;
       }
@@ -59,7 +79,7 @@ void find(const char *path, const char *name)
           // printf("p: %s\n", p);
           if (strcmp(p, ".") != 0 && strcmp(p, "..") != 0)
           {
-            find(buf, name);
+            find(buf, name, do_execute, exe_argc, execute);
           }
           else 
           {
@@ -75,15 +95,32 @@ void find(const char *path, const char *name)
 
 int main(int argc, char *argv[])
 {
-  if (argc != 3)
+  if (argc < 3)
   {
     fprintf(2, "usage: find <dir> <name>\n");
     exit(-1);
   }
   char *dir = argv[1];
   char *name = argv[2];
+  char *execute[MAXARG];
 
-  find(dir, name);
+  int do_execute = 0;
+  int exe_argc = 0;
+  if (argc >= 5 && strcmp(argv[3], "-exec") == 0)
+  {
+    do_execute = 1;
+    for (int i = 4; i < argc; i ++, exe_argc ++)
+    {
+      execute[exe_argc] = argv[i];
+    }
+    if (exe_argc > MAXARG)
+    {
+      fprintf(2, "err: too many arguments\n");
+      exit(1);
+    }
+  }
+
+  find(dir, name, do_execute, exe_argc, execute);
 
   return 0;
 }
