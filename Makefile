@@ -198,6 +198,7 @@ UPROGS=\
 	$U/_sleep\
 	$U/_find\
 	$U/_sixfive\
+	$U/_free\
 
 
 

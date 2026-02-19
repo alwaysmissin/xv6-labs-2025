@@ -1,6 +1,8 @@
 #include "kernel/types.h"
 #include "user/user.h"
 #include "kernel/fcntl.h"
+#include <stddef.h>
+#include <stdint.h>
 
 void memdump(char *fmt, char *data);
 
@@ -61,5 +63,53 @@ void
 memdump(char *fmt, char *data)
 {
   // Your code here.
-
+  char *p = fmt;
+  char *s = data;
+  size_t len = 0;
+  while(*p != '\0')
+  {
+    switch(*p)
+    {
+      case 'i':
+      {
+        len = 4;
+        printf("%d\n", *(int*)s);
+        break;
+      }
+      case 'p':
+      {
+        len = 8;
+        printf("%lx\n", *(long*)s);
+        break;
+      }
+      case 'h':
+      {
+        len = 2;
+        printf("%d\n", *(short*)s);
+        break;
+      }
+      case 'c':
+      {
+        len = 1;
+        printf("%c\n", *s);
+        break;
+      }
+      case 's':
+      {
+        len = 8;
+        printf("%s\n", *(char**)s);
+        break;
+      }
+      case 'S':
+      {
+        printf("%s\n", s);
+        len = strlen(s);
+        break;
+      }
+      default:
+        break;
+    }
+    ++p;
+    s += len;
+  }
 }
