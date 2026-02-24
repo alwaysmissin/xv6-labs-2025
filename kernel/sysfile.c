@@ -15,6 +15,7 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
+#include "syscall.h"
 
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
@@ -314,6 +315,15 @@ sys_open(void)
   if((n = argstr(0, path, MAXPATH)) < 0)
     return -1;
 
+  struct proc *p = myproc();
+  if ((p->syscall_mask & (1 << SYS_open)))
+  {
+    if (strncmp(path, p->path_mask, MAXPATH) != 0)
+    {
+      return -1;
+    }
+  }
+
   begin_op();
 
   if(omode & O_CREATE){
@@ -441,6 +451,14 @@ sys_exec(void)
   argaddr(1, &uargv);
   if(argstr(0, path, MAXPATH) < 0) {
     return -1;
+  }
+  struct proc *p = myproc();
+  if ((p->syscall_mask & (1 << SYS_exec)))
+  {
+    if (strncmp(path, p->path_mask, MAXPATH) != 0)
+    {
+      return -1;
+    }
   }
   memset(argv, 0, sizeof(argv));
   for(i=0;; i++){

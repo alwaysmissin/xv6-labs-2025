@@ -148,6 +148,7 @@ found:
 
   // init syscall mask
   p->syscall_mask = 0;
+  memset(p->path_mask, 0, MAXPATH);
 
   return p;
 }
@@ -292,6 +293,7 @@ kfork(void)
 
   // inherit syscall_mask from parent
   np->syscall_mask = p->syscall_mask;
+  safestrcpy(np->path_mask, p->path_mask, MAXPATH);
 
   pid = np->pid;
 

@@ -92,6 +92,9 @@ struct proc {
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
 
+  int syscall_mask;            // syscall mask, set bit to disable
+  char path_mask[MAXPATH];     // path mask, path allowed to be accessed
+
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 

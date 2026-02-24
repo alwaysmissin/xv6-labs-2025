@@ -111,9 +111,8 @@ sys_interpose(void)
 {
   struct proc *p = myproc();
   int mask;
-  char buf[64];
   argint(0, &mask);
-  argstr(1, buf, sizeof(buf));  // path arg, used in next assignment
+  argstr(1, p->path_mask, MAXPATH);  // path arg, used in next assignment
   p->syscall_mask = mask;
   return 0;
 }

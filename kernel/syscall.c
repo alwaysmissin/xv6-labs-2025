@@ -139,9 +139,14 @@ syscall(void)
   num = p->trapframe->a7;
   if(num > 0 && num < NELEM(syscalls) && syscalls[num]) {
     // check if the syscall is blocked by the mask
-    if(~p->syscall_mask & (1 << num)) {
+    if((~p->syscall_mask & (1 << num))) {
       p->trapframe->a0 = syscalls[num]();
     } else {
+      if (num == SYS_open || num == SYS_exec)
+      {
+        p->trapframe->a0 = syscalls[num]();
+        return;
+      }
       p->trapframe->a0 = -1;
     }
   } else {
