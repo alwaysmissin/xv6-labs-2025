@@ -1,0 +1,13 @@
+Q: Looking at the backtrace output, which function called syscall?
+A:
+#0  syscall () at kernel/syscall.c:141
+        num = 15
+        p = 0x8000a630 <proc>
+#1  0x0000000080001aa6 in usertrap () at kernel/trap.c:68
+        which_dev = 0
+        p = 0x8000a630 <proc>
+        satp = <optimized out>
+#2  0x0000003ffffff09c in ?? ()
+No symbol table info available.
+
+`usertrap` called `syscall()`
