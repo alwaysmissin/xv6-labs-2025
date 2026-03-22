@@ -106,3 +106,41 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+uint64
+sys_sigalarm(void)
+{
+  // get alarm interval and the pointer to the handler function from parameters
+  int interval;
+  void(*handle)() = 0;
+  argint(0, &interval);
+  argaddr(1, (void*)&handle);
+
+  struct proc *p = myproc();
+  if (interval == 0 && handle == 0)
+  {
+    p->interval = 0;
+    p->handler = 0;
+  }
+  else
+  {
+    p->interval = interval;
+    p->handler = handle;
+    p->last_tick = ticks;
+  }
+
+  // store alarm interval and the pointer to the handler function in `struct proc` -> kernel/proc.h
+  return 0;
+
+}
+
+uint64
+sys_sigreturn(void)
+{
+  struct proc *p = myproc();
+  memmove(p->trapframe, &p->backup_trapframe, sizeof(struct trapframe));
+  p->trapframe->epc = p->recover_epc;
+  p->alarmstate = ALARM_IDLE;
+  // to resume a0, make sigreturn syscall return a0 in trapframe to automatically restore
+  return p->trapframe->a0;
+}

@@ -80,6 +80,7 @@ struct trapframe {
 };
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
+enum alarmstate { ALARM_IDLE, ALARM_HANDLING };
 
 // Per-process state
 struct proc {
@@ -104,4 +105,10 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  enum alarmstate alarmstate;
+  int interval;                // sigalarm interval
+  void (*handler)(void);       // handler
+  int last_tick;               // store last tick
+  uint64 recover_epc;
+  struct trapframe backup_trapframe;
 };

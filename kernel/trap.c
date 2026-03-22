@@ -68,6 +68,17 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+    if (which_dev == 2)
+    {
+      if (p->interval > 0 && p->alarmstate == ALARM_IDLE && p->last_tick + p->interval <= ticks)
+      {
+        memmove(&p->backup_trapframe, p->trapframe, sizeof(struct trapframe));
+        p->recover_epc = p->trapframe->epc;
+        p->trapframe->epc = (uint64)p->handler;
+        p->last_tick = ticks;
+        p->alarmstate = ALARM_HANDLING;
+      }
+    }
   } else if((r_scause() == 15 || r_scause() == 13) &&
             vmfault(p->pagetable, r_stval(), (r_scause() == 13)? 1 : 0) != 0) {
     // page fault on lazily-allocated page
