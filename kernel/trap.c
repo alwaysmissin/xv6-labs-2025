@@ -68,9 +68,23 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
-  } else if((r_scause() == 15 || r_scause() == 13) &&
-            vmfault(p->pagetable, r_stval(), (r_scause() == 13)? 1 : 0) != 0) {
-    // page fault on lazily-allocated page
+  } else if((r_scause() == 15) || (r_scause() == 13)) {
+    // Page fault: scause 13 = load (read), 15 = store (write)
+    uint64 va = r_stval();
+    // For store faults (scause 15), try COW resolution first:
+    // the page may be a shared COW page that needs a private copy.
+    if (r_scause() == 15 && cow(p->pagetable, va) == 0)
+    {
+      // COW resolved successfully, page is now writable
+    }
+    // If COW didn't apply (or this is a read fault scause 13),
+    // fall through to lazy allocation via vmfault().
+    // vmfault() allocates a physical page for lazily-allocated memory.
+    else if (vmfault(p->pagetable, va, r_scause() == 13) == 0)
+    {
+      // Neither COW nor lazy allocation could resolve this fault
+      setkilled(p);
+    }
   } else {
     printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
     printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());

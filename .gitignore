@@ -26,4 +26,6 @@ barrier
 *.dSYM
 *.pcap
 TAGS
-
+.cache
+.claude
+compile_commands.json

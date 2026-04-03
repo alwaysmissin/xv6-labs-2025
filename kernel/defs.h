@@ -59,6 +59,9 @@ void            ireclaim(int);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
+void incref(uint64 pa);
+void decref(uint64 pa);
+uint8 getref(uint64 pa);
 
 // log.c
 void            initlog(int, struct superblock*);
@@ -169,6 +172,7 @@ int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
 int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, int);
+int             cow(pagetable_t, uint64);
 
 // plic.c
 void            plicinit(void);

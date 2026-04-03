@@ -289,8 +289,12 @@ uvmfree(pagetable_t pagetable, uint64 sz)
 
 // Given a parent process's page table, copy
 // its memory into a child's page table.
-// Copies both the page table and the
-// physical memory.
+// Uses Copy-on-Write (COW): instead of copying physical pages,
+// maps the same physical page into both parent and child,
+// marks it read-only with PTE_COW, and increments the reference count.
+// When either process writes to the page, a page fault triggers cow()
+// which then creates a private copy.
+// Only writable pages need COW; read-only pages (e.g. code) are shared as-is.
 // returns 0 on success, -1 on failure.
 // frees any allocated pages on failure.
 int
@@ -299,20 +303,32 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
-      continue;   // page table entry hasn't been allocated
+      continue;   // page table entry hasn't been allocated (lazy alloc)
     if((*pte & PTE_V) == 0)
-      continue;   // physical page hasn't been allocated
+      continue;   // physical page hasn't been allocated (lazy alloc)
     pa = PTE2PA(*pte);
+
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
+
+    // Only mark writable pages as COW.
+    // Read-only pages (code, rodata) can be shared directly without COW,
+    // since neither process will attempt to write them.
+    if(flags & PTE_W){
+      flags = (flags & ~PTE_W) | PTE_COW;
+      // Update the parent's PTE too, so both point to the same
+      // COW-marked page table entry flags.
+      *pte = PA2PTE(pa) | flags;
+    }
+
+    // Increment reference count so kfree() won't free the shared page
+    // until both parent and child have released it.
+    incref(pa);
+
+    if(mappages(new, i, PGSIZE, pa, flags) != 0){
+      kfree((void*)pa);
       goto err;
     }
   }
@@ -338,6 +354,11 @@ uvmclear(pagetable_t pagetable, uint64 va)
 
 // Copy from kernel to user.
 // Copy len bytes from src to virtual address dstva in a given page table.
+// Handles two special cases that the original copyout did not:
+//   1. Lazy allocation: if the page is not yet mapped (walkaddr returns 0),
+//      call vmfault() to allocate a physical page on demand.
+//   2. COW: if the page is marked PTE_COW (and thus PTE_W is clear),
+//      call cow() to create a private writable copy before writing.
 // Return 0 on success, -1 on error.
 int
 copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
@@ -349,18 +370,34 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
     va0 = PGROUNDDOWN(dstva);
     if(va0 >= MAXVA)
       return -1;
-  
+
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0) {
-      if((pa0 = vmfault(pagetable, va0, 0)) == 0) {
+      // Page not mapped — try lazy allocation via vmfault.
+      // This is needed because copyout runs in kernel mode,
+      // so it won't trigger a page fault like user code would.
+      if((pa0 = vmfault(pagetable, va0, 0)) == 0)
         return -1;
-      }
     }
 
     pte = walk(pagetable, va0, 0);
-    // forbid copyout over read-only user text pages.
-    if((*pte & PTE_W) == 0)
+    if (pte == 0)
+    {
       return -1;
+    }
+    // If the page is not writable, it may be a COW page.
+    // Resolve it before writing. If it's genuinely read-only
+    // (e.g. code page), cow() will fail because PTE_COW is not set.
+    if((*pte & PTE_W) == 0)
+    {
+      if (cow(pagetable, va0) < 0)
+      {
+        return -1;
+      }
+    }
+    // Re-read physical address from the (possibly updated) PTE,
+    // since cow() may have allocated a new page.
+    pa0 = PTE2PA(*pte);
       
     n = PGSIZE - (dstva - va0);
     if(n > len)
@@ -372,6 +409,69 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
     dstva = va0 + PGSIZE;
   }
   return 0;
+}
+
+// Handle a Copy-on-Write page fault.
+// Called when a process tries to write to a shared COW page.
+// The page's PTE has PTE_COW set and PTE_W clear.
+// Two cases:
+//   - refcount == 1: this is the last process referencing the page,
+//     so we can simply make it writable in-place (no copy needed).
+//   - refcount > 1: allocate a new physical page, copy the contents,
+//     update the PTE to point to the new page, and decrement the
+//     old page's reference count via kfree().
+// Returns 0 on success, -1 on error.
+int cow(pagetable_t pagetable, uint64 va)
+{
+  if (va >= MAXVA)
+  {
+    return -1;
+  }
+
+  pte_t *pte = walk(pagetable, va, 0);
+  if (pte == 0)
+  {
+    return -1;
+  }
+  if ((*pte & PTE_V) == 0)
+  {
+    return -1;
+  }
+  if ((*pte & PTE_COW) == 0)
+  {
+    return -1;
+  }
+  if ((*pte & PTE_U) == 0)
+  {
+    return -1;
+  }
+
+  uint64 pa = PTE2PA(*pte);
+
+  // Fast path: if this is the only reference to the page,
+  // no other process is sharing it, so we can simply clear
+  // PTE_COW and set PTE_W without copying.
+  if(getref(pa) == 1){
+    *pte = PA2PTE(pa) | (PTE_FLAGS(*pte) & ~PTE_COW) | PTE_W;
+    return 0;
+  }
+
+  uint64 ka = (uint64)kalloc();
+
+  if (ka == 0)
+  {
+    return -1;
+  }
+  else
+  {
+    memmove((void*)ka, (void*)pa, PGSIZE);
+    uint64 flags = PTE_FLAGS(*pte);
+    *pte = PA2PTE(ka) | flags | PTE_W;
+    *pte &= (~PTE_COW);
+    kfree((void*)pa);
+    return 0;
+  }
+
 }
 
 // Copy from user to kernel.
@@ -445,19 +545,25 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
   }
 }
 
-// allocate and map user memory if process is referencing a page
-// that was lazily allocated in sys_sbrk().
-// returns 0 if va is invalid or already mapped, or if
-// out of physical memory, and physical address if successful.
+// Handle a page fault for lazily-allocated memory.
+// In the lazy sbrk() scheme, sys_sbrk() only increases p->sz without
+// allocating physical pages. When the process later accesses an
+// unallocated page, a page fault (scause 13 or 15) triggers vmfault(),
+// which allocates a physical page and maps it into the page table.
+// Also called by copyin/copyout when they encounter an unmapped page,
+// since kernel code cannot trigger user-mode page faults.
+// Returns physical address on success, 0 on failure.
 uint64
 vmfault(pagetable_t pagetable, uint64 va, int read)
 {
   uint64 mem;
   struct proc *p = myproc();
 
+  // va must be within the process's address space (below p->sz)
   if (va >= p->sz)
     return 0;
   va = PGROUNDDOWN(va);
+  // If already mapped, nothing to do (e.g. COW page already handled)
   if(ismapped(pagetable, va)) {
     return 0;
   }
@@ -465,6 +571,7 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   if(mem == 0)
     return 0;
   memset((void *) mem, 0, PGSIZE);
+  // Map with full read/write/user permissions
   if (mappages(p->pagetable, va, PGSIZE, mem, PTE_W|PTE_U|PTE_R) != 0) {
     kfree((void *)mem);
     return 0;
