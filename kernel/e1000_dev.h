@@ -50,10 +50,10 @@ struct tx_desc
 {
   uint64 addr;
   uint16 length;
-  uint8 cso;
-  uint8 cmd;
+  uint8 cso; // checksum offset
+  uint8 cmd; // command
   uint8 status;
-  uint8 css;
+  uint8 css; // checksum state
   uint16 special;
 };
 

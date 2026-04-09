@@ -139,6 +139,8 @@ elif sys.argv[1] == "ping":
     print("ping: listening for UDP packets")
     while True:
         buf, raddr = sock.recvfrom(4096)
+        print("receive from", raddr)
+        print("buf: %s" % buf)
         sock.sendto(buf, raddr)
 elif sys.argv[1] == "grade":
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

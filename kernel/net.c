@@ -17,12 +17,73 @@ static uint32 local_ip = MAKE_IP_ADDR(10, 0, 2, 15);
 // qemu host's ethernet address.
 static uint8 host_mac[ETHADDR_LEN] = { 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02 };
 
+#define MAX_BUF_SIZE 2048
+#define MAX_QUEUE_SIZE 16
+#define MAX_PORT_NUM 8
+
+struct queue_item {
+  char buf[MAX_BUF_SIZE];
+  int len;
+};
+
+struct port_info {
+  uint8 enable;
+  uint16 port;
+  uint8 head;
+  uint8 tail;
+  struct queue_item queue[MAX_QUEUE_SIZE];
+};
+
+static inline int queue_full(struct port_info *pport_info)
+{
+  return (pport_info->tail + 1) % MAX_QUEUE_SIZE == pport_info->head;
+}
+
+static inline int queue_empty(struct port_info *pport_info)
+{
+  return (pport_info->head == pport_info->tail);
+}
+
+static inline int queue_push(struct port_info *pport_info, const char *buf, int len)
+{
+  if (!pport_info->enable || queue_full(pport_info))
+  {
+    return -1;
+  }
+  struct queue_item *item = &pport_info->queue[pport_info->tail];
+  if (len > MAX_BUF_SIZE)
+    len = MAX_BUF_SIZE;
+
+  memmove(item->buf, buf, len);
+  item->len = len;
+
+  pport_info->tail = (pport_info->tail + 1) % MAX_QUEUE_SIZE;
+
+  return 0;
+}
+
+static inline int queue_pop(struct port_info *pport_info, char *buf, int *len)
+{
+  if (!pport_info->enable || queue_empty(pport_info))
+  {
+    return -1;
+  }
+  struct queue_item *item = &pport_info->queue[pport_info->head];
+  *len = item->len;
+  memmove(buf, item->buf, *len);
+
+  pport_info->head = (pport_info->head + 1) % MAX_QUEUE_SIZE;
+  return 0;
+}
 static struct spinlock netlock;
+static int rx_chan;
+struct port_info port_info_l[MAX_PORT_NUM];
 
 void
 netinit(void)
 {
   initlock(&netlock, "netlock");
+  memset(port_info_l, 0, sizeof(port_info_l));
 }
 
 
@@ -37,6 +98,24 @@ sys_bind(void)
   //
   // Your code here.
   //
+
+  int port = 0;
+  argint(0, &port);
+  
+  acquire(&netlock);
+  for (int i = 0;i < MAX_PORT_NUM;i ++)
+  {
+    if (!port_info_l[i].enable)
+    {
+      struct port_info *pport_info = &port_info_l[i];
+      pport_info->enable = 1;
+      pport_info->port = port;
+      pport_info->head = pport_info->tail = 0;
+      release(&netlock);
+      return 0;
+    }
+  }
+  release(&netlock);
 
   return -1;
 }
@@ -77,10 +156,68 @@ sys_recv(void)
   //
   // Your code here.
   //
-  return -1;
+  int dport = 0;
+  uint64 src_addr = 0;
+  uint64 sport_addr = 0;
+  uint64 buf_addr = 0;
+  int maxlen = 0;
+  argint(0, &dport);
+  argaddr(1, &src_addr);
+  argaddr(2, &sport_addr);
+  argaddr(3, &buf_addr);
+  argint(4, &maxlen);
+
+  acquire(&netlock);
+  int binded_index = -1;
+  // search for the port binded
+  for (int i = 0;i < MAX_PORT_NUM; i ++)
+  {
+    if (port_info_l[i].enable && port_info_l[i].port == dport)
+    {
+      binded_index = i;
+      break;
+    }
+  }
+  if (binded_index == -1)
+  {
+    release(&netlock);
+    return -1;
+  }
+
+  char buf[MAX_BUF_SIZE];
+  int len = 0;
+  while (queue_empty(&port_info_l[binded_index]))
+  {
+    sleep(&rx_chan, &netlock);
+  }
+  struct ip *pip = 0;
+  struct udp *pudp = 0;
+  if (!queue_pop(&port_info_l[binded_index], buf, &len))
+  {
+    pip = (struct ip*)buf;
+    pudp = (struct udp*)(pip + 1);
+    int src = ntohl(pip->ip_src);
+    short sport = ntohs(pudp->sport);
+    copyout(myproc()->pagetable, src_addr, (char*)&src, 4);
+    copyout(myproc()->pagetable, sport_addr, (char*)&sport, 2);
+    len = len - sizeof(struct ip) - sizeof(struct udp);
+    if (len > maxlen)
+      len = maxlen;
+    release(&netlock);
+    if (copyout(myproc()->pagetable, buf_addr, (char*)(pudp + 1), len))
+    {
+      return -1;
+    }
+    return len;
+  }
+  else {
+    release(&netlock);
+    return -1;
+  }
+
 }
 
-// This code is lifted from FreeBSD's ping.c, and is copyright by the Regents
+// This code is lifted from FreeBSD's ping.c, and is copyrighsrct by the Regents
 // of the University of California.
 static unsigned short
 in_cksum(const unsigned char *addr, int len)
@@ -191,6 +328,46 @@ ip_rx(char *buf, int len)
   //
   // Your code here.
   //
+
+  struct eth *peth = (struct eth *) buf;
+  struct ip  *pip    = (struct ip  *) (peth + 1);
+
+  // judge is it udp packet
+  // if not udp packet, just return
+  if (pip->ip_p != IPPROTO_UDP)
+  {
+    kfree(buf);
+    return;
+  }
+  
+  // judge its destination port has been binded
+  struct udp *pudp = (struct udp *)(pip + 1);
+  uint16 port = ntohs(pudp->dport);
+  uint16 ip_len = ntohs(pip->ip_len);
+  int binded_index = -1;
+  acquire(&netlock);
+  for (int i = 0;i < MAX_PORT_NUM;i ++)
+  {
+    if (port_info_l[i].enable && port_info_l[i].port == port)
+    {
+      binded_index = i;
+      break;
+    }
+  }
+  if (binded_index < 0)
+  {
+    release(&netlock);
+    kfree(buf);
+    return;
+  }
+
+  // save the packet where the `recv` can find
+  // but, for any given port, no more than 16 packets should be saved
+  // if 16 are already waiting for recv(), an incoming packet for that port should be dropped
+  queue_push(&port_info_l[binded_index], (char*)pip, ip_len);
+  kfree(buf);
+  wakeup(&rx_chan);
+  release(&netlock);
   
 }
 

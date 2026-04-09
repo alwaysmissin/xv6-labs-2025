@@ -105,8 +105,40 @@ e1000_transmit(char *buf, int len)
   // so that the caller knows to free buf.
   //
 
+  acquire(&e1000_lock);
+  uint32 tail = regs[E1000_TDT];
+  // // if fifo full, return -1
+  // if ((tail + 1) % TX_RING_SIZE == head)
+  // {
+  //   goto _err;
+  // }
+
+  // TODO: 感觉不对劲, 这里如果返回 -1, 会被 net 进行释放, 而这是一个还没有发送完成的包, 循环等待??
+  if (tx_ring[tail].status != E1000_TXD_STAT_DD)
+  {
+    goto _err;
+  }
+
+  if (tx_ring[tail].addr)
+  {
+    kfree((void*)tx_ring[tail].addr);
+  }
+
+
+  tx_ring[tail].addr = (uint64)buf;
+  tx_ring[tail].length = len;
+
+  tx_ring[tail].cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
+  tx_ring[tail].status = 0;
+
+  // increase tail
+  regs[E1000_TDT] = (tail + 1) % TX_RING_SIZE;
+  release(&e1000_lock);
   
   return 0;
+_err:
+  release(&e1000_lock);
+  return -1;
 }
 
 static void
@@ -118,7 +150,21 @@ e1000_recv(void)
   // Check for packets that have arrived from the e1000
   // Create and deliver a buf for each packet (using net_rx()).
   //
+  uint32 tail = (regs[E1000_RDT] + 1) % RX_RING_SIZE;
 
+  while (rx_ring[tail].status & E1000_RXD_STAT_DD)
+  {
+    net_rx((char*)rx_ring[tail].addr, rx_ring[tail].length);
+
+    rx_ring[tail].addr = (uint64)kalloc();
+    if (!rx_ring[tail].addr)
+      panic("e1000 rx");
+    rx_ring[tail].status = 0;
+
+    regs[E1000_RDT] = tail;
+    tail = (tail + 1) % RX_RING_SIZE;
+  }
+  
 }
 
 void
