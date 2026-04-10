@@ -31,6 +31,7 @@ struct port_info {
   uint16 port;
   uint8 head;
   uint8 tail;
+  int chan;
   struct queue_item queue[MAX_QUEUE_SIZE];
 };
 
@@ -76,7 +77,6 @@ static inline int queue_pop(struct port_info *pport_info, char *buf, int *len)
   return 0;
 }
 static struct spinlock netlock;
-static int rx_chan;
 struct port_info port_info_l[MAX_PORT_NUM];
 
 void
@@ -188,7 +188,7 @@ sys_recv(void)
   int len = 0;
   while (queue_empty(&port_info_l[binded_index]))
   {
-    sleep(&rx_chan, &netlock);
+    sleep(&port_info_l[binded_index].chan, &netlock);
   }
   struct ip *pip = 0;
   struct udp *pudp = 0;
@@ -366,7 +366,7 @@ ip_rx(char *buf, int len)
   // if 16 are already waiting for recv(), an incoming packet for that port should be dropped
   queue_push(&port_info_l[binded_index], (char*)pip, ip_len);
   kfree(buf);
-  wakeup(&rx_chan);
+  wakeup(&port_info_l[binded_index].chan);
   release(&netlock);
   
 }
