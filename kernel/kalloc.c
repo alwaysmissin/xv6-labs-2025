@@ -21,12 +21,15 @@ struct run {
 struct {
   struct spinlock lock;
   struct run *freelist;
-} kmem;
+} kmem[NCPU];
 
 void
 kinit()
 {
-  initlock(&kmem.lock, "kmem");
+  for(int i = 0;i < NCPU;i ++)
+  {
+    initlock(&kmem[i].lock, "kmem");
+  }
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -56,10 +59,67 @@ kfree(void *pa)
 
   r = (struct run*)pa;
 
-  acquire(&kmem.lock);
-  r->next = kmem.freelist;
-  kmem.freelist = r;
-  release(&kmem.lock);
+  push_off();
+  int id = cpuid();
+  pop_off();
+
+  acquire(&kmem[id].lock);
+  r->next = kmem[id].freelist;
+  kmem[id].freelist = r;
+  release(&kmem[id].lock);
+}
+
+int
+steal(int cpuid)
+{
+  // 先释放锁, 进行偷窃, 避免发生死锁
+  release(&kmem[cpuid].lock);
+  #define STEAL_COUNT 5
+  int succ = 0;
+  struct run *r = 0;
+  struct run *stolen = 0;
+  for (int i = 0;i < NCPU;i ++)
+  {
+    if (i == cpuid)
+    {
+      continue;
+    }
+    acquire(&kmem[i].lock);
+    // 先添加到 stolen, 避免同时持有两把锁
+    for (int j = 0;j < STEAL_COUNT; j++)
+    {
+      // get a free memory page from cpu i
+      r = kmem[i].freelist;
+      if (r)
+      {
+        // update freelist of cpu i
+        kmem[i].freelist = r->next;
+        // insert memory page into cpu id
+        r->next = stolen;
+        // update memory page in cpu id
+        stolen = r;
+        succ ++;
+      }
+      else
+      {
+        break;
+      }
+    }
+    release(&kmem[i].lock);
+  }
+
+  // 重新获得锁, 将偷到的内存分配给该 CPU
+  acquire(&kmem[cpuid].lock);
+
+  while(stolen)
+  {
+    struct run *next = stolen->next;
+    stolen->next = kmem[cpuid].freelist;
+    kmem[cpuid].freelist = stolen;
+    stolen = next;
+  }
+
+  return succ;
 }
 
 // Allocate one 4096-byte page of physical memory.
@@ -69,12 +129,20 @@ void *
 kalloc(void)
 {
   struct run *r;
+  push_off();
+  int id = cpuid();
+  pop_off();
 
-  acquire(&kmem.lock);
-  r = kmem.freelist;
-  if(r)
-    kmem.freelist = r->next;
-  release(&kmem.lock);
+  acquire(&kmem[id].lock);
+  do{
+    r = kmem[id].freelist;
+    if (r)
+    {
+      kmem[id].freelist = r->next;
+      break;
+    }
+  }while(steal(id));
+  release(&kmem[id].lock);
 
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk

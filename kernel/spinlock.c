@@ -125,13 +125,25 @@ static void
 read_acquire_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
-  acquire(&rwlk->l);
+  while(1)
+  {
+    acquire(&rwlk->l);
+    if (rwlk->writer_state == WRITER_IDLE)
+    {
+      rwlk->reader_count ++;
+      release(&rwlk->l);
+      return;
+    }
+    release(&rwlk->l);
+  }
 }
 
 static void
 read_release_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
+  acquire(&rwlk->l);
+  rwlk->reader_count --;
   release(&rwlk->l);
 }
 
@@ -140,12 +152,28 @@ write_acquire_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
   acquire(&rwlk->l);
+  while (rwlk->writer_state != WRITER_IDLE)
+  {
+    release(&rwlk->l);
+    acquire(&rwlk->l);
+  }
+  rwlk->writer_state = WRITER_WAITING;
+  while (rwlk->reader_count)
+  {
+    release(&rwlk->l);
+    acquire(&rwlk->l);
+  }
+  rwlk->writer_state = WRITER_WRITING;
+  release(&rwlk->l);
 }
+
 
 static void
 write_release_inner(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
+  acquire(&rwlk->l);
+  rwlk->writer_state = WRITER_IDLE;
   release(&rwlk->l);
 }
 
@@ -182,6 +210,8 @@ initrwlock(struct rwspinlock *rwlk)
 {
   // Replace this with your implementation.
   initlock(&rwlk->l, "rwlk");
+  rwlk->reader_count = 0;
+  rwlk->writer_state = WRITER_IDLE;
 }
 
 // Test rwspinlock implementation.
