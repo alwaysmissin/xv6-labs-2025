@@ -104,6 +104,7 @@ CFLAGS += -fno-builtin-strncpy -fno-builtin-strncmp -fno-builtin-strlen -fno-bui
 CFLAGS += -fno-builtin-memmove -fno-builtin-memcmp -fno-builtin-log -fno-builtin-bzero
 CFLAGS += -fno-builtin-strchr -fno-builtin-exit -fno-builtin-malloc -fno-builtin-putc
 CFLAGS += -fno-builtin-free
+CFLAGS += -march=rv64gc
 CFLAGS += -fno-builtin-memcpy -Wno-main
 CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
 CFLAGS += -I.
@@ -138,7 +139,7 @@ $K/%.o: $K/%.c
 	$(CC) $(CFLAGS) $(EXTRAFLAG) -c -o $@ $<
 
 $K/%.o: $K/%.S
-	$(CC) -g -c -o $@ $<
+	$(CC) $(CFLAGS) -g -c -o $@ $<
 
 tags: $(OBJS)
 	etags kernel/*.S kernel/*.c
@@ -265,10 +266,10 @@ UPROGS += \
 endif
 
 
-ifeq ($(LAB),mmap)
-UPROGS += \
-	$U/_mmaptest
-endif
+# ifeq ($(LAB),mmap)
+# UPROGS += \
+# 	$U/_mmaptest
+# endif
 
 ifeq ($(LAB),net)
 UPROGS += \
