@@ -18,6 +18,16 @@ struct context {
   uint64 s11;
 };
 
+struct vma {
+  uint64 addr;
+  char used;
+  uint64 offset;
+  uint64 len;
+  int prot;
+  int flags;
+  struct file *file;
+};
+
 // Per-CPU state.
 struct cpu {
   struct proc *proc;          // The process running on this cpu, or null.
@@ -98,6 +108,7 @@ struct proc {
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack
   uint64 sz;                   // Size of process memory (bytes)
+  struct vma vmas[MAXVMA];
   pagetable_t pagetable;       // User page table
   struct trapframe *trapframe; // data page for trampoline.S
   struct context context;      // swtch() here to run process
