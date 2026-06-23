@@ -7,6 +7,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "fs.h"
+#include "sleeplock.h"
+#include "file.h"
+#include "fcntl.h"
 
 /*
  * the kernel's page table.
@@ -465,10 +468,63 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   if(mem == 0)
     return 0;
   memset((void *) mem, 0, PGSIZE);
-  if (mappages(p->pagetable, va, PGSIZE, mem, PTE_W|PTE_U|PTE_R) != 0) {
+
+  struct vma *pvma;
+  for (int i = 0; i < MAXVMA; i ++)
+  {
+    pvma = &p->vmas[i];
+    if (pvma->used && va >= pvma->addr && va < pvma->addr + pvma->len)
+    {
+      break;
+    }
+    pvma = 0;
+  }
+
+  int perm;
+  if (pvma)
+  {
+    perm = PTE_U;
+    if (pvma->prot & PROT_READ)
+    {
+      perm |= PTE_R;
+    }
+    if (pvma->prot & PROT_WRITE)
+    {
+      perm |= PTE_W;
+    }
+    if (pvma->prot & PROT_EXEC)
+    {
+      perm |= PTE_X;
+    }
+  }
+  else
+  {
+    for (int i = 0; i < MAXVMA; i ++)
+    {
+      pvma = &p->vmas[i];
+      if (pvma->used && pvma->unmaped && va >= pvma->addr_before_unmap && va < pvma->addr_before_unmap + pvma->len_before_unmap)
+      {
+        kfree((void *)mem);
+        return 0;
+      }
+      pvma = 0;
+    }
+    perm = PTE_W|PTE_U|PTE_R;
+  }
+
+  if (pvma)
+  {
+    struct inode *ip = pvma->file->ip;
+    ilock(ip);
+    readi(ip, 0, (uint64)mem, pvma->offset + va - pvma->addr, PGSIZE);
+    iunlock(ip);
+  }
+
+  if (mappages(p->pagetable, va, PGSIZE, mem, perm) != 0) {
     kfree((void *)mem);
     return 0;
   }
+
   return mem;
 }
 

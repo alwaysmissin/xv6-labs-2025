@@ -169,6 +169,10 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+  for (int i = 0;i < MAXVMA;i ++)
+  {
+    p->vmas[i].used = 0;
+  }
 }
 
 // Create a user page table for a given process, with no user memory,
@@ -273,6 +277,15 @@ kfork(void)
   }
   np->sz = p->sz;
 
+  memmove(np->vmas, p->vmas, sizeof(struct vma) * MAXVMA);
+  for (i = 0;i < MAXVMA; i ++)
+  {
+    if (np->vmas[i].used)
+    {
+      filedup(np->vmas[i].file);
+    }
+  }
+
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
@@ -327,6 +340,14 @@ kexit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+  for (int i = 0; i < MAXVMA; i ++)
+  {
+    if(p->vmas[i].used)
+    {
+      kmunmap(p->vmas[i].addr, p->vmas[i].len);
+    }
+  }
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){

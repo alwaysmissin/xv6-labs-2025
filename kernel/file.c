@@ -12,6 +12,7 @@
 #include "file.h"
 #include "stat.h"
 #include "proc.h"
+#include "fcntl.h"
 
 struct devsw devsw[NDEV];
 struct {
@@ -176,5 +177,89 @@ filewrite(struct file *f, uint64 addr, int n)
   }
 
   return ret;
+}
+
+int kmunmap(uint64 addr, size_t len)
+{
+  struct proc *p = myproc();
+
+  if (len <= 0)
+    return -1;
+
+  struct vma *pvma;
+  for (int i = 0; i < MAXVMA; i ++)
+  {
+    pvma = &p->vmas[i];
+    if (pvma->used && addr >= pvma->addr && addr + len <= pvma->addr + pvma->len)
+    {
+      break;
+    }
+    pvma = 0;
+  }
+
+  if (!pvma)
+  {
+    return -1;
+  }
+
+  struct file *pfile = pvma->file;
+  uint64 va = PGROUNDDOWN(addr);
+  uint64 sz = PGROUNDUP(len);
+  // do write back
+  if (pvma->flags & MAP_SHARED && pvma->prot & PROT_WRITE)
+  {
+    struct inode *ip = pfile->ip;
+    // File size is stable across this loop: we never write past it.
+    ilock(ip);
+    uint64 fsize = ip->size;
+    iunlock(ip);
+    // Persist only already-faulted pages. A page that was never accessed
+    // has no modifications to write, and faulting it here would recurse
+    // into vmfault -> ilock(ip) while filewrite already holds ip->lock,
+    // deadlocking. Cap each page at fsize so we never extend the file.
+    for (uint64 a = va; a < va + sz; a += PGSIZE) {
+      pte_t *pte = walk(p->pagetable, a, 0);
+      if (pte == 0 || (*pte & PTE_V) == 0)
+        continue;
+      uint64 fileoff = pvma->offset + (a - pvma->addr);
+      if (fileoff >= fsize)
+        continue;
+      uint64 n = (fileoff + PGSIZE > fsize) ? (fsize - fileoff) : PGSIZE;
+      pfile->off = fileoff;
+      filewrite(pfile, a, n);
+    }
+  }
+  // unmap it 
+  uvmunmap(p->pagetable, va, sz / PGSIZE, 1);
+
+  // adjust the vma
+  if (addr == pvma->addr)
+  {
+    if (len == pvma->len)
+    {
+      pvma->used = 0;
+      fileclose(pvma->file);
+    }
+    else
+    {
+      pvma->unmaped = 1;
+      pvma->addr += len;
+      pvma->offset += len;
+      pvma->len -= len;
+    }
+  }
+  else if (addr + len == pvma->addr + pvma->len)
+  {
+    pvma->unmaped = 1;
+    pvma->len -= len;
+  }
+  else
+  {
+    return -1;
+  }
+
+
+  return 0;
+
 }
 

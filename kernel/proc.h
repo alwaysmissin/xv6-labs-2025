@@ -26,6 +26,9 @@ struct vma {
   int prot;
   int flags;
   struct file *file;
+  char unmaped;
+  uint64 addr_before_unmap;
+  uint64 len_before_unmap;
 };
 
 // Per-CPU state.

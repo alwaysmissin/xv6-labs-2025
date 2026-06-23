@@ -526,7 +526,7 @@ sys_mmap(void)
   struct proc *p = myproc();
 
   struct file *pfile = p->ofile[fd];
-  if (pfile == 0)
+  if (pfile == 0 || prot == PROT_NONE)
     return -1;
 
   if ((flags & MAP_SHARED) && (prot & PROT_WRITE))
@@ -554,6 +554,8 @@ sys_mmap(void)
       pvma->prot   = prot;
       pvma->flags  = flags;
       pvma->addr   = mapstart;
+      pvma->addr_before_unmap = mapstart;
+      pvma->len_before_unmap = len;
       pvma->file = pfile;
       filedup(pfile);
       pvma->used   = 1;
@@ -567,5 +569,10 @@ sys_mmap(void)
 uint64 
 sys_munmap(void)
 {
-  return -1;
+  uint64 addr;
+  uint64 len;
+  argaddr(0, &addr);
+  argaddr(1, &len);
+  return kmunmap(addr, len);
+
 }
